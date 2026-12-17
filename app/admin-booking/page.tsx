@@ -23,7 +23,24 @@ const provinces = ["Alberta", "British Columbia", "Manitoba", "New Brunswick", "
 function defaultStart() {
   const value = new Date(Date.now() + 65 * 60_000);
   value.setSeconds(0, 0);
-  return value.toISOString().slice(0, 16);
+  return formatDateTimeLocal(value);
+}
+
+// `datetime-local` has no timezone. Format its initial value in the admin's
+// local time, then explicitly send UTC to the API when the booking is priced
+// or created. Sending the raw value (for example, "2026-12-17T18:08") lets a
+// UTC server interpret a local 6:08 PM booking as 6:08 PM UTC.
+function formatDateTimeLocal(value: Date) {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
+}
+
+function toBookingUtc(value: string) {
+  const localDate = new Date(value);
+  if (Number.isNaN(localDate.getTime())) {
+    throw new Error("Choose a valid booking date and time.");
+  }
+  return localDate.toISOString();
 }
 
 async function searchAddresses(query: string) {
@@ -84,7 +101,7 @@ export default function AdminBookingPage() {
     const timer = window.setTimeout(() => {
       void adminFetch<any>("/admin/assisted-bookings/estimate", {
         method: "POST",
-        body: JSON.stringify({ ...form, customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
+        body: JSON.stringify({ ...form, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
       }).then(setEstimate).catch((error) => { setEstimate(null); setMessage(error instanceof Error ? error.message : "Pricing is unavailable."); });
     }, 350);
     return () => window.clearTimeout(timer);
@@ -113,7 +130,7 @@ export default function AdminBookingPage() {
     try {
       const result = await adminFetch<any>("/admin/assisted-bookings", {
         method: "POST",
-        body: JSON.stringify({ ...form, customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
+        body: JSON.stringify({ ...form, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
       });
       setMessage(`Booking ${result.reference} is awaiting payment.${result.emailSent ? " Payment instructions were emailed." : " Payment instructions were created; email was not sent."}`);
       setEstimate(null);
