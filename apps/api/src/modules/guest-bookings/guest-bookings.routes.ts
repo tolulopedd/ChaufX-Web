@@ -95,6 +95,7 @@ function guestBookingResponse(guestBooking: Awaited<ReturnType<typeof getGuestBo
       requestType: booking.requestType,
       pickupLocation: booking.pickupLocation,
       destinationLocation: booking.destinationLocation,
+      zoneCode: booking.zoneCode,
       scheduledStartAt: booking.scheduledStartAt,
       expectedDurationMinutes: booking.expectedDurationMinutes,
       vehicleDetails: booking.vehicleDetails,
@@ -103,6 +104,10 @@ function guestBookingResponse(guestBooking: Awaited<ReturnType<typeof getGuestBo
       currency: booking.payment?.currency ?? "CAD",
       status: booking.status,
       paymentStatus: booking.payment?.status ?? PaymentStatus.PENDING,
+      // Stable opaque ID for browser Pixel and future server-side CAPI deduplication.
+      metaLeadEventId: booking.payment && (booking.payment.status === PaymentStatus.AUTHORIZED || booking.payment.status === PaymentStatus.CAPTURED)
+        ? `chx-lead-${booking.id}`
+        : null,
       assignedDriverName: booking.assignedDriver?.user.fullName ?? null
     },
     claimed: Boolean(guestBooking.claimedAt),

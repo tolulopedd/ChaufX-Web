@@ -24,6 +24,13 @@ function formatDate(value?: string | null) {
   return new Date(value).toLocaleDateString();
 }
 
+function formatDateInputValue(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function formatReviewEvent(event?: string) {
   switch (event) {
     case "ADDITIONAL_INFORMATION_REQUESTED":
@@ -147,7 +154,7 @@ export default function ApplicationsPage() {
           const matchesStatus =
             statusFilter === "ALL" ||
             (statusFilter === "PENDING" ? isPending : application.status === statusFilter);
-          const submittedDate = new Date(application.createdAt).toISOString().slice(0, 10);
+          const submittedDate = formatDateInputValue(application.createdAt);
           const matchesDate = !submittedDateFilter || submittedDate === submittedDateFilter;
 
           return matchesApplicant && matchesStatus && matchesDate;

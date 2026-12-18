@@ -38,6 +38,12 @@ const emptyForm: EditableBlogForm = {
   publishedAt: ""
 };
 
+function formatDateTimeLocal(value: string) {
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function buildForm(post?: ManagedBlogPost | null): EditableBlogForm {
   if (!post) {
     return emptyForm;
@@ -50,7 +56,7 @@ function buildForm(post?: ManagedBlogPost | null): EditableBlogForm {
     body: post.body,
     coverImageUrl: post.coverImageUrl ?? "",
     status: post.status,
-    publishedAt: post.publishedAt ? post.publishedAt.slice(0, 16) : ""
+    publishedAt: post.publishedAt ? formatDateTimeLocal(post.publishedAt) : ""
   };
 }
 

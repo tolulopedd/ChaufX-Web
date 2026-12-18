@@ -48,7 +48,9 @@ function formatDateInputValue(value?: string | null) {
     return "";
   }
 
-  return new Date(value).toISOString().slice(0, 10);
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function requestTypeLabel(value?: string) {

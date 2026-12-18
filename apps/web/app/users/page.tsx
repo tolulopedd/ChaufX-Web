@@ -60,6 +60,11 @@ type AdminUserRecord = {
     referralCode: string;
     partner: { id: string; name: string; code: string; status: "ACTIVE" | "INACTIVE" };
   } | null;
+  guestContact?: {
+    fullName: string;
+    email: string;
+    phone: string;
+  } | null;
 };
 
 type EditableForm = {
@@ -146,6 +151,10 @@ function buildForm(user: AdminUserRecord | null): EditableForm {
   };
 }
 
+function contactDetails(user: AdminUserRecord) {
+  return user.guestContact ?? { fullName: user.fullName, email: user.email, phone: user.phone ?? "Not provided" };
+}
+
 function UsersPageContent() {
   const searchParams = useSearchParams();
   const requestedUserId = searchParams.get("userId") ?? "";
@@ -181,7 +190,8 @@ function UsersPageContent() {
         return true;
       }
 
-      return [user.fullName, user.email, user.phone ?? "", user.driver?.serviceAreas?.join(" ") ?? ""]
+      const contact = contactDetails(user);
+      return [contact.fullName, contact.email, contact.phone, user.driver?.serviceAreas?.join(" ") ?? ""]
         .join(" ")
         .toLowerCase()
         .includes(normalizedQuery);
@@ -471,6 +481,7 @@ function UsersPageContent() {
                   const active = selectedUser?.id === user.id;
                   const hasDriverProfile = Boolean(user.driver);
                   const hasCustomerProfile = Boolean(user.customerProfile);
+                  const contact = contactDetails(user);
 
                   return (
                     <button
@@ -483,8 +494,9 @@ function UsersPageContent() {
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <div className="text-sm font-semibold text-slate-950">{user.fullName}</div>
-                          <div className="mt-1 text-sm text-slate-500">{user.email}</div>
+                          <div className="text-sm font-semibold text-slate-950">{contact.fullName}</div>
+                          <div className="mt-1 text-sm text-slate-500">{contact.email}</div>
+                          <div className="mt-1 text-sm text-slate-500">{contact.phone}</div>
                         </div>
                         <StatusPill
                           label={user.status}
