@@ -137,7 +137,7 @@ export default function ReportsPage() {
           subtitle: `${booking.customer?.user?.fullName ?? "Customer"} · ${booking.assignedDriver?.user?.fullName ?? "Awaiting driver"}`,
           meta: `Scheduled ${new Date(booking.scheduledStartAt).toLocaleString()}`,
           dateLabel: "Booking date",
-          dateValue: booking.createdAt,
+          dateValue: booking.scheduledStartAt,
           status: booking.status,
           provinces: booking.assignedDriver?.serviceAreas ?? []
         }));

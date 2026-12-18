@@ -72,6 +72,7 @@ export default function AdminBookingPage() {
   const [estimate, setEstimate] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [confirmingBookingId, setConfirmingBookingId] = useState("");
+  const [cancellingBookingId, setCancellingBookingId] = useState("");
   const [paymentFilter, setPaymentFilter] = useState<"AWAITING" | "CONFIRMED" | "ALL">("AWAITING");
   const [message, setMessage] = useState("");
 
@@ -165,6 +166,22 @@ export default function AdminBookingPage() {
     }
   }
 
+  async function cancelUnpaidBooking(booking: any) {
+    const reference = booking.payment?.providerReference ?? booking.id;
+    if (!window.confirm(`Cancel unpaid booking ${reference}? The customer will be notified and it cannot be activated later.`)) return;
+    setCancellingBookingId(booking.id);
+    setMessage("");
+    try {
+      await adminFetch(`/admin/assisted-bookings/${booking.id}/cancel`, { method: "POST" });
+      await reloadBookings();
+      setMessage("Unpaid booking cancelled. The customer has been notified.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to cancel this booking.");
+    } finally {
+      setCancellingBookingId("");
+    }
+  }
+
   return <AdminShell title="Manual booking">
     {showBookingForm ? <>
     <Panel title="New booking" aside={<div className="flex gap-2"><button type="button" onClick={() => setShowBookingForm(false)} className={adminSecondaryButtonClass}>Cancel</button></div>}>
@@ -189,7 +206,7 @@ export default function AdminBookingPage() {
     </Panel> : null}
     </> : <Panel title="Manual bookings" subtitle="Interac e-Transfer bookings only." aside={<button type="button" onClick={() => setShowBookingForm(true)} className={adminPrimaryButtonClass}>New booking</button>}><p className="text-sm text-slate-600">Driver routing starts after payment is confirmed.</p></Panel>}
     <Panel title="e-Transfer payments" aside={<div className="flex flex-wrap gap-2"><button type="button" onClick={() => setPaymentFilter("AWAITING")} className={paymentFilter === "AWAITING" ? adminFilterButtonActiveClass : adminFilterButtonClass}>Awaiting</button><button type="button" onClick={() => setPaymentFilter("CONFIRMED")} className={paymentFilter === "CONFIRMED" ? adminFilterButtonActiveClass : adminFilterButtonClass}>Confirmed</button><button type="button" onClick={() => setPaymentFilter("ALL")} className={paymentFilter === "ALL" ? adminFilterButtonActiveClass : adminFilterButtonClass}>All</button></div>}>
-      {visiblePaymentBookings.length ? <div className="space-y-4">{visiblePaymentBookings.map((booking) => <div key={booking.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">{booking.payment.status === "RECORDED" ? "Payment confirmed" : "Awaiting payment"}</div><div className="mt-1 font-semibold text-slate-950">{booking.customer?.user?.fullName} · {toCurrency(Number(booking.payment.amount), "CAD")}</div><p className="mt-1 text-sm text-slate-600">{booking.pickupLocation}{booking.destinationLocation ? ` to ${booking.destinationLocation}` : ""}</p><p className="mt-1 text-xs text-slate-500">Reference: {booking.payment.providerReference ?? booking.id}</p></div>{booking.payment.status === "PENDING" ? <button type="button" disabled={confirmingBookingId === booking.id} onClick={() => void confirmPayment(booking)} className={adminPrimaryButtonClass}>{confirmingBookingId === booking.id ? "Confirming..." : "Confirm payment"}</button> : <div className="text-right text-sm text-emerald-700">Confirmed by {booking.payment.confirmedByAdminName ?? "Admin"}<br/><span className="text-xs text-slate-500">{booking.payment.recordedAt ? new Date(booking.payment.recordedAt).toLocaleString() : "Recorded"}</span></div>}</div></div>)}</div> : <p className="text-sm text-slate-500">No {paymentFilter === "AWAITING" ? "payments awaiting confirmation" : paymentFilter === "CONFIRMED" ? "confirmed payments" : "admin-assisted e-Transfer payments"}.</p>}
+      {visiblePaymentBookings.length ? <div className="space-y-4">{visiblePaymentBookings.map((booking) => <div key={booking.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">{booking.payment.status === "RECORDED" ? "Payment confirmed" : "Awaiting payment"}</div><div className="mt-1 font-semibold text-slate-950">{booking.customer?.user?.fullName} · {toCurrency(Number(booking.payment.amount), "CAD")}</div><p className="mt-1 text-sm text-slate-600">{booking.pickupLocation}{booking.destinationLocation ? ` to ${booking.destinationLocation}` : ""}</p><p className="mt-1 text-xs text-slate-500">Reference: {booking.payment.providerReference ?? booking.id}</p></div>{booking.payment.status === "PENDING" ? <div className="flex flex-wrap gap-2"><button type="button" disabled={confirmingBookingId === booking.id || cancellingBookingId === booking.id} onClick={() => void confirmPayment(booking)} className={adminPrimaryButtonClass}>{confirmingBookingId === booking.id ? "Confirming..." : "Confirm payment"}</button><button type="button" disabled={confirmingBookingId === booking.id || cancellingBookingId === booking.id} onClick={() => void cancelUnpaidBooking(booking)} className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60">{cancellingBookingId === booking.id ? "Cancelling..." : "Cancel booking"}</button></div> : <div className="text-right text-sm text-emerald-700">Confirmed by {booking.payment.confirmedByAdminName ?? "Admin"}<br/><span className="text-xs text-slate-500">{booking.payment.recordedAt ? new Date(booking.payment.recordedAt).toLocaleString() : "Recorded"}</span></div>}</div></div>)}</div> : <p className="text-sm text-slate-500">No {paymentFilter === "AWAITING" ? "payments awaiting confirmation" : paymentFilter === "CONFIRMED" ? "confirmed payments" : "admin-assisted e-Transfer payments"}.</p>}
     </Panel>
     {message ? <p className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-3 text-sm text-[#312E81]">{message}</p> : null}
   </AdminShell>;

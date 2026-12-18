@@ -12,7 +12,12 @@ type Config = {
 };
 const fallback: { config: Config } = { config: { enabled: false, discountType: "FIXED_AMOUNT", discountValue: 0, maxDiscountAmount: null, minimumBookingAmount: 0, startsAt: null, endsAt: null, usageLimit: null, usageCount: 0, eligibleMembershipTiers: [], combineWithMembershipRates: true } };
 const tiers = ["BASIC", "PLUS", "CONCIERGE", "CORPORATE"];
-const localDate = (value: string | null) => value ? value.slice(0, 16) : "";
+const localDate = (value: string | null) => {
+  if (!value) return "";
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
 
 export default function FirstRidePromotionPage() {
   const { data, loading, error } = useAdminResource<{ config: Config }>("/admin/promotions/first-ride", fallback);

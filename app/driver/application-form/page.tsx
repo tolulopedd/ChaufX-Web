@@ -47,6 +47,11 @@ const experienceMap: Record<string, number> = {
 const uploadAccept = ".pdf,.png,.jpg,.jpeg,.webp";
 const mapboxToken = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
 
+function formatLocalDate(value: Date) {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
 function formatCanadianPhoneNumber(value: string) {
   const digits = value.replace(/\D/g, "");
   const localNumber = digits.startsWith("1") ? digits.slice(1, 11) : digits.slice(0, 10);
@@ -277,7 +282,7 @@ function DriverApplicationFormPageContent() {
     professionalStandards: true,
     signatureName: "",
     applicantResponse: "",
-    applicationDate: new Date().toISOString().slice(0, 10),
+    applicationDate: formatLocalDate(new Date()),
     serviceProvince: ""
   });
 

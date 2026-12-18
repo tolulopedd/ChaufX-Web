@@ -13,17 +13,16 @@ import {
 } from "../../components/admin-primitives";
 import { adminFetch, contactMessagesFallback, useAdminResource } from "../../lib/api";
 
-const monthNumbers: Record<string, number> = {
-  JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
-  JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11
-};
-
 function parseFilterDate(value: string, endOfDay = false) {
-  const match = value.trim().toUpperCase().match(/^(\d{2})-([A-Z]{3})-(\d{4})$/);
-  if (!match || monthNumbers[match[2]] === undefined) return null;
-
-  const date = new Date(Number(match[3]), monthNumbers[match[2]], Number(match[1]), endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
-  return date.getFullYear() === Number(match[3]) && date.getMonth() === monthNumbers[match[2]] && date.getDate() === Number(match[1]) ? date : null;
+  // `new Date("YYYY-MM-DD")` is UTC and can move an evening record into
+  // the previous/next local date. Construct the date from local components.
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(year, month, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
+  return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day ? date : null;
 }
 
 export default function MessagesPage() {
@@ -96,24 +95,20 @@ export default function MessagesPage() {
           <label className="grid gap-1 text-xs font-medium text-slate-500">
             From date
             <input
-              type="text"
-              inputMode="numeric"
+              type="date"
               value={dateFrom}
-              onChange={(event) => setDateFrom(event.target.value.toUpperCase())}
-              placeholder="DD-MON-YYYY"
-              aria-label="Messages from date in DD-MON-YYYY format"
+              onChange={(event) => setDateFrom(event.target.value)}
+              aria-label="Messages from date"
               className={adminInputClass}
             />
           </label>
           <label className="grid gap-1 text-xs font-medium text-slate-500">
             To date
             <input
-              type="text"
-              inputMode="numeric"
+              type="date"
               value={dateTo}
-              onChange={(event) => setDateTo(event.target.value.toUpperCase())}
-              placeholder="DD-MON-YYYY"
-              aria-label="Messages to date in DD-MON-YYYY format"
+              onChange={(event) => setDateTo(event.target.value)}
+              aria-label="Messages to date"
               className={adminInputClass}
             />
           </label>
@@ -131,7 +126,7 @@ export default function MessagesPage() {
             </button>
           ) : null}
         </div>
-        {hasInvalidDate ? <p className="-mt-2 mb-4 text-xs text-rose-600">Use DD-MON-YYYY for dates, for example 16-OCT-2026.</p> : null}
+        {hasInvalidDate ? <p className="-mt-2 mb-4 text-xs text-rose-600">Choose a valid date.</p> : null}
 
         <div className="grid gap-3">
           {filteredMessages.length ? (

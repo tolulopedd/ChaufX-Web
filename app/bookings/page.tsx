@@ -29,7 +29,26 @@ function requestTypeLabel(value?: string) {
 }
 
 function customerName(booking: any) {
-  return booking.guestBooking ? `${booking.guestBooking.fullName} · Guest` : booking.customer?.user?.fullName ?? "Customer";
+  const contact = customerContact(booking);
+  return contact.isGuest ? `${contact.fullName} · Guest` : contact.fullName;
+}
+
+function customerContact(booking: any) {
+  if (booking.guestBooking) {
+    return {
+      fullName: booking.guestBooking.fullName,
+      email: booking.guestBooking.email,
+      phone: booking.guestBooking.phone,
+      isGuest: true
+    };
+  }
+
+  return {
+    fullName: booking.customer?.user?.fullName ?? "Customer",
+    email: booking.customer?.user?.email ?? "Not recorded",
+    phone: booking.customer?.user?.phone ?? "Not recorded",
+    isGuest: false
+  };
 }
 
 function getLifecycleActions(status: string) {
@@ -69,7 +88,17 @@ function formatDateInputValue(value?: string | null) {
     return "";
   }
 
-  return new Date(value).toISOString().slice(0, 10);
+  // The booking time is displayed in the admin's local timezone. Keep the
+  // date filter in that same timezone; `toISOString()` converts to UTC and
+  // incorrectly moves evening bookings into the following calendar day.
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatDateTimeLocal(value: Date) {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${formatDateInputValue(value.toISOString())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
 }
 
 function DetailField({ label, value }: { label: string; value: string }) {
@@ -175,7 +204,7 @@ export default function BookingsPage() {
     setAdminActionMessage("");
     setPaymentReference(selectedBooking.payment?.providerReference ?? "");
     setPaymentAmount(selectedBooking.payment?.amount ? String(selectedBooking.payment.amount) : String(selectedBooking.fareEstimate ?? ""));
-    setPaymentReceivedAt(new Date().toISOString().slice(0, 16));
+    setPaymentReceivedAt(formatDateTimeLocal(new Date()));
   }, [selectedBooking?.id]);
 
   async function updateBookingStatus(bookingId: string, status: string) {
@@ -237,6 +266,21 @@ export default function BookingsPage() {
     }
   }
 
+  async function cancelUnpaidAssistedBooking(bookingId: string) {
+    if (!window.confirm("Cancel this unpaid booking? The customer will be notified and it cannot be activated later.")) return;
+    setBusyBookingId(bookingId);
+    setAdminActionMessage("");
+    try {
+      await adminFetch(`/admin/assisted-bookings/${bookingId}/cancel`, { method: "POST" });
+      await reload();
+      setSelectedId("");
+    } catch (error) {
+      setAdminActionMessage(error instanceof Error ? error.message : "Unable to cancel this unpaid booking.");
+    } finally {
+      setBusyBookingId("");
+    }
+  }
+
   return (
     <AdminShell
       title="Bookings"
@@ -274,6 +318,7 @@ export default function BookingsPage() {
             className={adminInputClass}
           >
             <option value="ALL">All statuses</option>
+            <option value="AWAITING_PAYMENT">Awaiting payment</option>
             <option value="PENDING">Pending</option>
             <option value="ACCEPTED">Accepted</option>
             <option value="ENROUTE">Enroute</option>
@@ -303,8 +348,11 @@ export default function BookingsPage() {
                     <div className="truncate text-[0.95rem] font-semibold tracking-[-0.03em] text-slate-950">
                       {booking.pickupLocation} to {booking.destinationLocation}
                     </div>
-                    <div className="mt-1 truncate text-sm text-slate-500">
-                      {customerName(booking)} · {formatDate(booking.scheduledStartAt)}
+                    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-sm text-slate-500">
+                      <span>{customerName(booking)}</span>
+                      <span>{customerContact(booking).email}</span>
+                      <span>{customerContact(booking).phone}</span>
+                      <span>{formatDate(booking.scheduledStartAt)}</span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-slate-600">
                       <span>{requestTypeLabel(booking.requestType)}</span>
@@ -330,7 +378,7 @@ export default function BookingsPage() {
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F172A]/70 px-4 py-6">
           <div className="max-h-[92vh] w-full max-w-6xl overflow-y-auto rounded-[24px] bg-white p-4 shadow-[0_40px_100px_-45px_rgba(15,23,42,0.5)]">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-2xl font-semibold tracking-[-0.05em] text-slate-950">
                     {selectedBooking.pickupLocation} to {selectedBooking.destinationLocation}
@@ -341,7 +389,21 @@ export default function BookingsPage() {
                   {customerName(selectedBooking)} · {formatDate(selectedBooking.scheduledStartAt)}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex shrink-0 gap-2">
+                {selectedBooking.status === "AWAITING_PAYMENT" && !selectedBooking.assignedDriver ? (
+                  <button
+                    type="button"
+                    disabled={busyBookingId === selectedBooking.id}
+                    onClick={() => void cancelUnpaidAssistedBooking(selectedBooking.id)}
+                    className="inline-flex h-12 w-36 items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="m8.5 8.5 7 7m0-7-7 7" />
+                    </svg>
+                    {busyBookingId === selectedBooking.id ? "Cancelling..." : "Cancel"}
+                  </button>
+                ) : null}
                 {getLifecycleActions(String(selectedBooking.status)).map((action) => (
                   <button
                     key={action.status}
@@ -362,7 +424,7 @@ export default function BookingsPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedId("")}
-                  className={adminGhostButtonClass}
+                  className={`${adminGhostButtonClass} inline-flex h-12 w-36 items-center justify-center`}
                 >
                   Close
                 </button>
@@ -374,6 +436,8 @@ export default function BookingsPage() {
                 title="Booking overview"
                 fields={[
                   { label: "Customer", value: customerName(selectedBooking) },
+                  { label: "Email", value: customerContact(selectedBooking).email },
+                  { label: "Phone", value: customerContact(selectedBooking).phone },
                   { label: "Request type", value: requestTypeLabel(selectedBooking.requestType) },
                   { label: "Assigned driver", value: selectedBooking.assignedDriver?.user.fullName ?? "Unassigned" },
                   { label: "Estimated fare", value: toCurrency(Number(selectedBooking.fareEstimate), "CAD") },
@@ -406,6 +470,9 @@ export default function BookingsPage() {
                       <input type="datetime-local" value={paymentReceivedAt} onChange={(event) => setPaymentReceivedAt(event.target.value)} className={adminInputClass} />
                       <button type="button" disabled={busyBookingId === selectedBooking.id || !paymentReference.trim() || !paymentAmount || !paymentReceivedAt} onClick={() => void confirmAssistedPayment(selectedBooking.id)} className={`${adminPrimaryButtonClass} md:col-span-3`}>
                         {busyBookingId === selectedBooking.id ? "Confirming..." : "Confirm payment and route drivers"}
+                      </button>
+                      <button type="button" disabled={busyBookingId === selectedBooking.id} onClick={() => void cancelUnpaidAssistedBooking(selectedBooking.id)} className="rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60 md:col-span-3">
+                        {busyBookingId === selectedBooking.id ? "Cancelling..." : "Cancel unpaid booking"}
                       </button>
                     </div>
                   ) : (
