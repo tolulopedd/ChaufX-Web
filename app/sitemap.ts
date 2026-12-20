@@ -6,13 +6,20 @@ const siteUrl = "https://chaufx.ca";
 
 const publicPages: Array<{ path: string; changeFrequency: MetadataRoute.Sitemap[number]["changeFrequency"]; priority: number }> = [
   { path: "/", changeFrequency: "weekly", priority: 1 },
+  { path: "/booking", changeFrequency: "weekly", priority: 0.9 },
   { path: "/services", changeFrequency: "monthly", priority: 0.9 },
   { path: "/pricing", changeFrequency: "monthly", priority: 0.9 },
+  { path: "/memberships", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/first-ride-promotion", changeFrequency: "monthly", priority: 0.8 },
   { path: "/how-it-works", changeFrequency: "monthly", priority: 0.8 },
   { path: "/about", changeFrequency: "monthly", priority: 0.7 },
   { path: "/faq", changeFrequency: "monthly", priority: 0.8 },
   { path: "/contact", changeFrequency: "monthly", priority: 0.7 },
+  { path: "/inquiry", changeFrequency: "monthly", priority: 0.7 },
   { path: "/driver", changeFrequency: "weekly", priority: 0.9 },
+  { path: "/drivers", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/driver/apply", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/referral-partners", changeFrequency: "monthly", priority: 0.7 },
   { path: "/blog", changeFrequency: "weekly", priority: 0.8 },
   { path: "/policies", changeFrequency: "yearly", priority: 0.4 }
 ];
