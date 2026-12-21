@@ -46,6 +46,7 @@ type AdminUserRecord = {
     serviceAreas: string[];
     availabilitySchedule?: string | null;
     availabilityStatus: boolean;
+    payoutEmail?: string | null;
     approvedAt?: string | null;
     application?: {
       id: string;
@@ -664,6 +665,12 @@ function UsersPageContent() {
                   </div>
 
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5 md:col-span-2">
+                      <span className="text-sm font-medium text-slate-700">Interac e-Transfer email for weekly payouts</span>
+                      <div className={`${adminInputClass} flex min-h-[46px] items-center bg-slate-100 text-slate-700`}>
+                        {selectedUser.driver.payoutEmail ?? "Not provided"}
+                      </div>
+                    </div>
                     <label className="space-y-1.5">
                       <span className="text-sm font-medium text-slate-700">License number</span>
                       <input className={adminInputClass} value={form.licenseNumber} onChange={(event) => setForm((current) => ({ ...current, licenseNumber: event.target.value }))} />
