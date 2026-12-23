@@ -7,7 +7,15 @@ import { trackBookingJourneyEvent, trackDataLayerEvent, trackSubmittedBookingLea
 const API = process.env.NEXT_PUBLIC_API_URL ?? "https://chaufx-backend.onrender.com/api";
 const MAPBOX = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
 type Suggestion = { id: string; label: string; latitude: number; longitude: number };
-type Estimate = { fareEstimate: number; currency: string; billableHours: number };
+type Estimate = {
+  fareEstimate: number;
+  currency: string;
+  billableHours: number;
+  promotionEligible?: boolean;
+  promotionOriginalFare?: number;
+  promotionDiscountAmount?: number;
+  promotionEligibilityPendingEmail?: boolean;
+};
 const provinceTimeZones: Record<string, string> = {
   Ontario: "America/Toronto",
   Manitoba: "America/Winnipeg",
@@ -189,6 +197,11 @@ export function GuestBookingForm() {
       if (data.booking?.id) trackSubmittedBookingLead(bookingEventProperties(true), leadEventId);
       trackDataLayerEvent("guest_booking_submitted", { ...bookingEventProperties(true), meta_event_id: leadEventId });
       window.sessionStorage.setItem("chaufx_guest_booking_access", data.accessToken);
+      const serverFare = Number(data.booking?.fareEstimate);
+      if (Number.isFinite(serverFare) && estimate && Math.abs(serverFare - estimate.fareEstimate) > 0.001) {
+        window.location.assign(`/booking/confirmation?access=${encodeURIComponent(data.accessToken)}`);
+        return;
+      }
       const checkoutResponse = await fetch(`${API}/guest-bookings/${encodeURIComponent(data.accessToken)}/checkout-session`, { method: "POST" });
       const checkout = await checkoutResponse.json();
       if (!checkoutResponse.ok) throw new Error(checkout.error?.message ?? "Unable to open secure payment.");
@@ -204,7 +217,7 @@ export function GuestBookingForm() {
     <div className="mt-5 grid gap-5 sm:grid-cols-2 md:grid-cols-3">{requestType === "LATER" ? <Field label="Start time"><input required type="datetime-local" min={minimumStart(requestType, form.zoneCode)} value={form.scheduledStartAt} onChange={(event) => update("scheduledStartAt", event.target.value)} /></Field> : <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"><div className="text-sm font-medium text-slate-700">Start time</div><div className="mt-1 text-sm text-slate-500">Starts shortly after payment</div></div>}<Field label="Duration"><select value={form.expectedDurationMinutes} onChange={(event) => update("expectedDurationMinutes", Number(event.target.value))}>{[2,3,4,5,6,8,10,12].map((hours) => <option key={hours} value={hours * 60}>{hours} hours</option>)}</select></Field><Field label="Service province"><select value={form.zoneCode} onChange={(event) => update("zoneCode", event.target.value)}>{["Ontario", "Manitoba", "Alberta", "British Columbia", "Saskatchewan"].map((province) => <option key={province}>{province}</option>)}</select></Field></div>
     <div className="mt-5 grid gap-5 md:grid-cols-2"><Field label="Your name"><input required value={form.fullName} onChange={(event) => update("fullName", event.target.value)} /></Field><Field label="Mobile number *" error={contactErrors.phone}><input required minLength={7} type="tel" autoComplete="tel" value={form.phone} onInvalid={() => setContactErrors((current) => ({ ...current, phone: form.phone.trim() ? "Enter a valid mobile number." : "Enter your mobile number." }))} onChange={(event) => { update("phone", event.target.value); setContactErrors((current) => ({ ...current, phone: undefined })); }} /></Field><Field label="Email *" error={contactErrors.email}><input required type="email" autoComplete="email" value={form.email} onInvalid={() => setContactErrors((current) => ({ ...current, email: form.email.trim() ? "Enter a valid email address." : "Enter your email address." }))} onChange={(event) => { update("email", event.target.value); setContactErrors((current) => ({ ...current, email: undefined })); }} /></Field><Field label="Vehicle details (optional)"><input value={form.vehicleDetails} placeholder="Make, model, plate" onChange={(event) => update("vehicleDetails", event.target.value)} /></Field></div>
     <Field label="Special instructions (optional)" extra="mt-5"><textarea rows={3} value={form.specialNotes} onChange={(event) => update("specialNotes", event.target.value)} /></Field>
-    <div className="mt-6 rounded-2xl bg-slate-50 p-5"><div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-slate-600">Estimated fare</p><p className="mt-1 text-2xl font-bold text-slate-950">{estimate ? money(estimate.fareEstimate, estimate.currency) : "Add trip details"}</p></div>{estimate ? <p className="text-right text-sm text-slate-500">{estimate.billableHours} billable hours<br />Taxes may apply</p> : null}</div><p className="mt-4 text-sm leading-6 text-slate-600">{requestType === "NOW" ? "Your card will be authorized now. You will only be charged after a driver accepts." : "Your card will be charged securely when you confirm this scheduled booking."}</p></div>
+    <div className="mt-6 rounded-2xl bg-slate-50 p-5"><div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-slate-600">Estimated fare</p>{estimate?.promotionDiscountAmount ? <><p className="mt-1 text-sm font-medium text-slate-500 line-through">{money(estimate.promotionOriginalFare ?? estimate.fareEstimate, estimate.currency)}</p><p className="mt-1 text-sm font-semibold text-emerald-700">{money(estimate.promotionDiscountAmount, estimate.currency)} first-booking discount</p></> : null}<p className="mt-1 text-2xl font-bold text-slate-950">{estimate ? money(estimate.fareEstimate, estimate.currency) : "Add trip details"}</p></div>{estimate ? <p className="text-right text-sm text-slate-500">{estimate.billableHours} billable hours<br />Taxes may apply</p> : null}</div>{estimate?.promotionEligibilityPendingEmail ? <p className="mt-3 text-sm font-medium text-emerald-700">New guest offer applied. Enter your email to confirm eligibility.</p> : null}<p className="mt-4 text-sm leading-6 text-slate-600">{requestType === "NOW" ? "Your card will be authorized now. You will only be charged after a driver accepts." : "Your card will be charged securely when you confirm this scheduled booking."}</p></div>
     {message ? <p role="alert" className="mt-4 text-sm font-medium text-rose-600">{message}</p> : null}<button onClick={() => { trackSubmitAttempt(); validateContactDetails(); }} disabled={busy || !estimate} className="mt-6 w-full rounded-full bg-[#2563EB] px-5 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-300">{busy ? "Preparing secure payment…" : "Continue to secure payment"}</button><p className="mt-4 text-center text-sm text-slate-500">Already a member? <Link href="/login" className="font-semibold text-[#2563EB]">Sign in for member pricing</Link></p>
   </form></div></section>;
 }
