@@ -1089,10 +1089,14 @@ export default function CustomerPortalPage() {
     };
   }, [activeAddressField, customerAccountDraft.primaryAddress, form.destinationLocation, form.pickupLocation]);
 
+  const destinationAddress = form.destinationLocation.trim();
+  const pickupSelected = Boolean(form.pickupLocation.trim() && form.pickupLat && form.pickupLng) &&
+    [form.pickupLat, form.pickupLng].every((value) => Number.isFinite(Number(value)));
+  const destinationReady = !destinationAddress || (Boolean(form.destinationLat && form.destinationLng) &&
+    [form.destinationLat, form.destinationLng].every((value) => Number.isFinite(Number(value))));
+
   useEffect(() => {
-    const coordinates = [form.pickupLat, form.pickupLng, form.destinationLat, form.destinationLng].map(Number);
-    const canCalculate =
-      Boolean(form.pickupLocation && form.destinationLocation && form.scheduledStartAt) && coordinates.every(Number.isFinite);
+    const canCalculate = pickupSelected && destinationReady && form.scheduledStartAt;
 
     if (!canCalculate) {
       setEstimate(null);
@@ -1105,7 +1109,7 @@ export default function CustomerPortalPage() {
     }, 350);
 
     return () => window.clearTimeout(timer);
-  }, [form.destinationLat, form.destinationLng, form.destinationLocation, form.hours, form.pickupLat, form.pickupLng, form.pickupLocation, form.scheduledStartAt]);
+  }, [pickupSelected, destinationReady, destinationAddress, form.hours, form.pickupLat, form.pickupLng, form.pickupLocation, form.scheduledStartAt]);
 
   const selectedVehicle = useMemo(
     () => profile?.customerProfile?.vehicles?.find((vehicle: any) => vehicle.id === form.vehicleId) ?? null,
@@ -1140,16 +1144,16 @@ export default function CustomerPortalPage() {
     if (!hasHomeAddress) missing.push("Add your home address in Account.");
     if (!hasSavedVehicle) missing.push("Add a vehicle in Account.");
     else if (!selectedVehicle) missing.push("Select Saved Vehicle.");
-    if (!form.pickupLat || !form.pickupLng) missing.push("Select a pickup address.");
-    if (!form.destinationLat || !form.destinationLng) missing.push("Select a destination address.");
+    if (!pickupSelected) missing.push("Select a pickup address.");
+    if (!destinationReady) missing.push("Select a destination from the suggestions or leave it blank.");
     if (!form.scheduledStartAt) missing.push("Choose a date and time.");
     else if (!isScheduledStartAtEligible) missing.push("Select a start time at least one hour from now.");
-    if (!estimateBusy && !estimate && form.pickupLat && form.pickupLng && form.destinationLat && form.destinationLng) {
+    if (!estimateBusy && !estimate && pickupSelected && destinationReady) {
       missing.push("Wait for a valid fare estimate.");
     }
 
     return missing;
-  }, [estimate, estimateBusy, form.destinationLat, form.destinationLng, form.pickupLat, form.pickupLng, form.scheduledStartAt, hasHomeAddress, hasSavedVehicle, isScheduledStartAtEligible, selectedVehicle]);
+  }, [estimate, estimateBusy, pickupSelected, destinationReady, form.scheduledStartAt, hasHomeAddress, hasSavedVehicle, isScheduledStartAtEligible, selectedVehicle]);
   const canCreateScheduledTrip = bookingRequirements.length === 0 && !bookingCreating && !estimateBusy && Boolean(estimate);
 
   const awaitingPaymentBookings = useMemo(
@@ -1201,7 +1205,7 @@ export default function CustomerPortalPage() {
           expectedDurationMinutes: form.hours * 60,
           zoneCode: form.zoneCode,
           pickupLocation: form.pickupLocation,
-          destinationLocation: form.destinationLocation,
+          destinationLocation: destinationAddress || undefined,
           pickupLat: Number(form.pickupLat) || undefined,
           pickupLng: Number(form.pickupLng) || undefined
         })
@@ -1239,11 +1243,11 @@ export default function CustomerPortalPage() {
 
       const pickupLat = Number(form.pickupLat);
       const pickupLng = Number(form.pickupLng);
-      const destinationLat = Number(form.destinationLat);
-      const destinationLng = Number(form.destinationLng);
+      const destinationLat = destinationAddress ? Number(form.destinationLat) : undefined;
+      const destinationLng = destinationAddress ? Number(form.destinationLng) : undefined;
 
-      if (![pickupLat, pickupLng, destinationLat, destinationLng].every(Number.isFinite)) {
-        throw new Error("Select the pickup and destination from the address suggestions.");
+      if (!pickupSelected || !destinationReady) {
+        throw new Error("Select each entered address from the suggestions.");
       }
 
       const minimumScheduledStartAt = getMinimumScheduledStartAt();
@@ -1263,7 +1267,7 @@ export default function CustomerPortalPage() {
           pickupLocation: form.pickupLocation,
           pickupLat,
           pickupLng,
-          destinationLocation: form.destinationLocation,
+          destinationLocation: destinationAddress || undefined,
           destinationLat,
           destinationLng,
           scheduledStartAt: scheduledStartAt.toISOString(),
@@ -1296,7 +1300,7 @@ export default function CustomerPortalPage() {
         bookingId,
         amount,
         currency: result.booking?.currency ?? "CAD",
-        route: `${form.pickupLocation} to ${form.destinationLocation}`,
+        route: destinationAddress ? `${form.pickupLocation} to ${destinationAddress}` : form.pickupLocation,
         scheduledStartAt: scheduledStartAt.toISOString(),
         vehicleDetails: buildVehicleLabel(selectedVehicle),
         durationHours: form.hours
@@ -1803,10 +1807,10 @@ export default function CustomerPortalPage() {
             </>
           ) : null}
 
-          {status ? <p className="rounded-2xl bg-[#EEF6FF] px-4 py-3 text-sm text-[#1D4ED8]">{status}</p> : null}
-          {profileError ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{profileError}</p> : null}
-          {bookingsError ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{bookingsError}</p> : null}
-          {membershipError ? <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{membershipError}</p> : null}
+          {status ? <p role="status" aria-live="polite" className="rounded-2xl bg-[#EEF6FF] px-4 py-3 text-sm text-[#1D4ED8]">{status}</p> : null}
+          {profileError ? <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{profileError}</p> : null}
+          {bookingsError ? <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{bookingsError}</p> : null}
+          {membershipError ? <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{membershipError}</p> : null}
 
           {bookingPaymentChoice ? (
             <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-5">
@@ -2243,8 +2247,8 @@ export default function CustomerPortalPage() {
 
           {activeSection === "schedule" ? <SectionPanel
             id="schedule"
-            eyebrow="Schedule trip"
-              title="Book a trip"
+            eyebrow="Booking"
+            title="Schedule later"
           >
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <label className="block xl:col-span-2">
@@ -2284,7 +2288,7 @@ export default function CustomerPortalPage() {
               </label>
 
               <label className="block xl:col-span-2">
-                <span className="mb-1.5 block text-sm font-medium text-slate-700">Destination address</span>
+                <span className="mb-1.5 block text-sm font-medium text-slate-700">Destination address <span className="text-slate-500">(optional)</span></span>
                 <div className="relative">
                   <input
                     value={form.destinationLocation}

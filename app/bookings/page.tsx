@@ -143,6 +143,7 @@ export default function BookingsPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentReceivedAt, setPaymentReceivedAt] = useState("");
   const [adminActionMessage, setAdminActionMessage] = useState("");
+  const [driverEmailAlertPreview, setDriverEmailAlertPreview] = useState<{ available: boolean; province?: string | null; eligibleDriverCount: number; sentAt?: string | null; recipientCount?: number | null } | null>(null);
 
   const assignedCount = bookings.filter((booking) => booking.assignedDriverId).length;
   const unassignedCount = bookings.length - assignedCount;
@@ -207,6 +208,19 @@ export default function BookingsPage() {
     setPaymentReceivedAt(formatDateTimeLocal(new Date()));
   }, [selectedBooking?.id]);
 
+  useEffect(() => {
+    if (!selectedBooking) {
+      setDriverEmailAlertPreview(null);
+      return;
+    }
+    let active = true;
+    setDriverEmailAlertPreview(null);
+    void adminFetch<{ available: boolean; province?: string | null; eligibleDriverCount: number; sentAt?: string | null; recipientCount?: number | null }>(`/bookings/${selectedBooking.id}/driver-email-alert`)
+      .then((result) => { if (active) setDriverEmailAlertPreview(result); })
+      .catch(() => { if (active) setDriverEmailAlertPreview(null); });
+    return () => { active = false; };
+  }, [selectedBooking?.id]);
+
   async function updateBookingStatus(bookingId: string, status: string) {
     setBusyBookingId(bookingId);
 
@@ -235,6 +249,24 @@ export default function BookingsPage() {
         body: JSON.stringify({ driverId })
       });
       await reload();
+    } finally {
+      setBusyBookingId("");
+    }
+  }
+
+  async function notifyDriversByEmail(bookingId: string) {
+    const province = driverEmailAlertPreview?.province ?? "this province";
+    const count = driverEmailAlertPreview?.eligibleDriverCount ?? 0;
+    if (!window.confirm(`Send a one-time booking alert to ${count} approved driver${count === 1 ? "" : "s"} serving ${province}?`)) return;
+    setBusyBookingId(bookingId);
+    setAdminActionMessage("");
+    try {
+      const result = await adminFetch<{ province: string; recipientCount: number; eligibleDriverCount: number }>(`/bookings/${bookingId}/notify-drivers`, { method: "POST" });
+      setDriverEmailAlertPreview({ available: false, province: result.province, eligibleDriverCount: result.eligibleDriverCount, recipientCount: result.recipientCount, sentAt: new Date().toISOString() });
+      await reload();
+      setAdminActionMessage(`Driver email alert sent to ${result.recipientCount} approved driver${result.recipientCount === 1 ? "" : "s"} serving ${result.province}.`);
+    } catch (error) {
+      setAdminActionMessage(error instanceof Error ? error.message : "Unable to send the driver email alert.");
     } finally {
       setBusyBookingId("");
     }
@@ -390,6 +422,21 @@ export default function BookingsPage() {
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">
+                {driverEmailAlertPreview?.available ? (
+                  <button
+                    type="button"
+                    disabled={busyBookingId === selectedBooking.id || driverEmailAlertPreview.eligibleDriverCount === 0}
+                    onClick={() => void notifyDriversByEmail(selectedBooking.id)}
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 text-sm font-semibold text-[#1D4ED8] transition hover:bg-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-60"
+                    title={driverEmailAlertPreview.eligibleDriverCount === 0 ? "No approved drivers serve this booking province." : undefined}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                      <rect x="3" y="5" width="18" height="14" rx="2" />
+                      <path d="m3 7 9 6 9-6" />
+                    </svg>
+                    {busyBookingId === selectedBooking.id ? "Sending..." : driverEmailAlertPreview.eligibleDriverCount === 0 ? "No drivers to email" : `Email ${driverEmailAlertPreview.eligibleDriverCount} drivers`}
+                  </button>
+                ) : null}
                 {selectedBooking.status === "AWAITING_PAYMENT" && !selectedBooking.assignedDriver ? (
                   <button
                     type="button"
@@ -456,7 +503,15 @@ export default function BookingsPage() {
                     label: "Trip tool activation",
                     value: `Driver navigation unlocks ${appConfig.tripActivationMinutesBeforeStart} minutes before start and remains available until completion or cancellation.`
                   },
-                  { label: "Payment status", value: selectedBooking.payment?.status ?? "Not recorded" }
+                  { label: "Payment status", value: selectedBooking.payment?.status ?? "Not recorded" },
+                  {
+                    label: "Driver email alert",
+                    value: selectedBooking.driverEmailAlertSentAt
+                      ? `${selectedBooking.driverEmailAlertRecipientCount ?? 0} driver${selectedBooking.driverEmailAlertRecipientCount === 1 ? "" : "s"} emailed in ${selectedBooking.driverEmailAlertProvince ?? "the service province"} on ${formatDate(selectedBooking.driverEmailAlertSentAt)}`
+                      : driverEmailAlertPreview
+                        ? `${driverEmailAlertPreview.eligibleDriverCount} approved driver${driverEmailAlertPreview.eligibleDriverCount === 1 ? "" : "s"} serving ${driverEmailAlertPreview.province ?? "this booking area"}`
+                        : "Checking eligible drivers..."
+                  }
                 ]}
               />
 
