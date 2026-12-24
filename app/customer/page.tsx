@@ -933,6 +933,21 @@ export default function CustomerPortalPage() {
     };
   });
   const [scheduledDateDraft, setScheduledDateDraft] = useState(() => formatTripDate(getMinimumScheduledStartAt().slice(0, 10)));
+  const [startTimeChosen, setStartTimeChosen] = useState(false);
+  const [bookingClock, setBookingClock] = useState(() => Date.now());
+
+  useEffect(() => {
+    const refresh = () => setBookingClock(Date.now());
+    const interval = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
+  }, []);
+
+  useEffect(() => {
+    if (startTimeChosen) return;
+    const defaultStart = formatDateTimeLocal(new Date(Math.ceil((bookingClock + 65 * 60_000) / 60_000) * 60_000));
+    setForm((current) => current.scheduledStartAt === defaultStart ? current : { ...current, scheduledStartAt: defaultStart });
+  }, [bookingClock, startTimeChosen]);
 
   const bookingInteracSecondsRemaining = bookingPaymentChoice?.interacInstructions
     ? Math.max(0, Math.ceil((new Date(bookingPaymentChoice.interacInstructions.expiresAt).getTime() - bookingInteracCurrentTime) / 1000))
@@ -1128,7 +1143,7 @@ export default function CustomerPortalPage() {
     if (!form.pickupLat || !form.pickupLng) missing.push("Select a pickup address.");
     if (!form.destinationLat || !form.destinationLng) missing.push("Select a destination address.");
     if (!form.scheduledStartAt) missing.push("Choose a date and time.");
-    else if (!isScheduledStartAtEligible) missing.push("Future trips cannot be booked less than one hour ahead.");
+    else if (!isScheduledStartAtEligible) missing.push("Select a start time at least one hour from now.");
     if (!estimateBusy && !estimate && form.pickupLat && form.pickupLng && form.destinationLat && form.destinationLng) {
       missing.push("Wait for a valid fare estimate.");
     }
@@ -1232,9 +1247,9 @@ export default function CustomerPortalPage() {
       }
 
       const minimumScheduledStartAt = getMinimumScheduledStartAt();
-      const selectedStartAt = new Date(form.scheduledStartAt);
+      const selectedStartAt = startTimeChosen ? new Date(form.scheduledStartAt) : new Date(Math.ceil((Date.now() + 65 * 60_000) / 60_000) * 60_000);
       if (Number.isNaN(selectedStartAt.getTime()) || selectedStartAt < new Date(minimumScheduledStartAt)) {
-        throw new Error("Future trips cannot be booked less than one hour ahead.");
+        throw new Error("Select a start time at least one hour from now.");
       }
       const scheduledStartAt = selectedStartAt;
 
@@ -1697,9 +1712,10 @@ export default function CustomerPortalPage() {
     const nextValue = `${date}T${time || "00:00"}`;
     const selectedStartAt = new Date(nextValue);
 
+    setStartTimeChosen(true);
     setForm((current) => ({ ...current, scheduledStartAt: nextValue }));
     if (Number.isNaN(selectedStartAt.getTime()) || selectedStartAt < new Date(minimumScheduledStartAt)) {
-      setStatus("Future trips cannot be booked less than one hour ahead.");
+      setStatus("Select a start time at least one hour from now.");
     }
   }
 
@@ -2316,7 +2332,7 @@ export default function CustomerPortalPage() {
                     inputMode="numeric"
                     value={scheduledDateDraft}
                     placeholder="DD-Mon-YYYY"
-                    onChange={(event) => setScheduledDateDraft(event.target.value)}
+                    onChange={(event) => { setStartTimeChosen(true); setScheduledDateDraft(event.target.value); }}
                     onBlur={() => {
                       const date = parseTripDate(scheduledDateDraft);
                       if (!date) {
@@ -2369,8 +2385,9 @@ export default function CustomerPortalPage() {
                   </div>
                 </div>
                 {!isScheduledStartAtEligible ? (
-                  <p className="text-sm font-medium text-rose-700 sm:col-span-2 xl:col-span-3">
-                    Future trips cannot be booked less than one hour ahead.
+                  <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:col-span-2 xl:col-span-3">
+                    <span className="font-semibold">Please select a later start time.</span>{" "}
+                    Your trip must start at least one hour from now. The earliest available time is {new Date(minimumScheduledStartAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.
                   </p>
                 ) : null}
               </div>

@@ -44,7 +44,9 @@ function datetimeLocalValue(date: Date, zoneCode: string) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
-const minimumStart = (type: "NOW" | "LATER", zoneCode = "Ontario") => datetimeLocalValue(new Date(Date.now() + (type === "NOW" ? 5 : 60) * 60_000), zoneCode);
+// Schedule Later must be at least one hour away. Keep a small buffer because
+// datetime-local only stores whole minutes while the API validates to seconds.
+const minimumStart = (type: "NOW" | "LATER", zoneCode = "Ontario") => datetimeLocalValue(new Date(Date.now() + (type === "NOW" ? 5 : 65) * 60_000), zoneCode);
 const money = (value: number, currency = "CAD") => new Intl.NumberFormat("en-CA", { style: "currency", currency }).format(value);
 // Keep Book Now safely ahead of server validation while still representing the
 // moment the customer proceeds to checkout, not when they opened the form.
@@ -86,6 +88,8 @@ export function GuestBookingForm() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [contactErrors, setContactErrors] = useState<{ phone?: string; email?: string }>({});
+  const [scheduleStartManuallySelected, setScheduleStartManuallySelected] = useState(false);
+  const [clock, setClock] = useState(() => Date.now());
   const lastSubmitAttemptAt = useRef(0);
   const submitInFlight = useRef(false);
   const validRoute = Boolean(form.pickupLat && form.pickupLng && form.destinationLat && form.destinationLng);
@@ -95,6 +99,13 @@ export function GuestBookingForm() {
     return { source: query.get("utm_source") ?? undefined, medium: query.get("utm_medium") ?? undefined, campaign: query.get("utm_campaign") ?? undefined, term: query.get("utm_term") ?? undefined, content: query.get("utm_content") ?? undefined, landingPath: `${window.location.pathname}${window.location.search}` };
   }, []);
   const update = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((current) => ({ ...current, [key]: value }));
+
+  useEffect(() => {
+    const refresh = () => setClock(Date.now());
+    const interval = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
+  }, []);
 
   // Browser Back from Stripe Checkout returns to the previous page rather
   // than Stripe's configured cancel URL. Resume a still-unpaid trip so the
@@ -126,6 +137,19 @@ export function GuestBookingForm() {
     const timer = window.setTimeout(() => void searchAddress(value).then(setSuggestions), 250);
     return () => window.clearTimeout(timer);
   }, [activeAddress, form.pickupLocation, form.destinationLocation]);
+  // The default Schedule Later time follows the clock while the customer is
+  // completing the form. Once they pick a date/time themselves, leave it
+  // unchanged and let the visible minimum guide any later adjustment.
+  useEffect(() => {
+    if (requestType !== "LATER" || scheduleStartManuallySelected) return;
+    const keepDefaultStartValid = () => setForm((current) => {
+      const nextStart = minimumStart("LATER", current.zoneCode);
+      return current.scheduledStartAt >= nextStart ? current : { ...current, scheduledStartAt: nextStart };
+    });
+    keepDefaultStartValid();
+    const interval = window.setInterval(keepDefaultStartValid, 30_000);
+    return () => window.clearInterval(interval);
+  }, [requestType, scheduleStartManuallySelected, form.zoneCode]);
   useEffect(() => {
     if (!validRoute) { setEstimate(null); return; }
     const timer = window.setTimeout(async () => {
@@ -184,11 +208,19 @@ export function GuestBookingForm() {
     trackSubmitAttempt();
     if (!validateContactDetails()) return setMessage("Complete your mobile number and email to continue.");
     if (!estimate) return setMessage("Select both addresses and wait for your fare estimate.");
+    const rollingMinimumStart = minimumStart("LATER", form.zoneCode);
+    const scheduledStartAt = requestType === "LATER" && !scheduleStartManuallySelected && form.scheduledStartAt < rollingMinimumStart
+      ? rollingMinimumStart
+      : form.scheduledStartAt;
+    if (scheduledStartAt !== form.scheduledStartAt) setForm((current) => ({ ...current, scheduledStartAt }));
+    if (requestType === "LATER" && Date.parse(scheduledStartAtForRequest(requestType, scheduledStartAt, form.zoneCode)) < Date.now() + 60 * 60_000) {
+      return setMessage("Select a start time at least one hour from now.");
+    }
     if (submitInFlight.current) return;
     submitInFlight.current = true;
     setBusy(true); setMessage("");
     try {
-      const response = await fetch(`${API}/guest-bookings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, vehicleDetails: form.vehicleDetails || undefined, specialNotes: form.specialNotes || undefined, scheduledStartAt: scheduledStartAtForRequest(requestType, form.scheduledStartAt, form.zoneCode), requestType, utm }) });
+      const response = await fetch(`${API}/guest-bookings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, vehicleDetails: form.vehicleDetails || undefined, specialNotes: form.specialNotes || undefined, scheduledStartAt: scheduledStartAtForRequest(requestType, scheduledStartAt, form.zoneCode), requestType, utm }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error?.message ?? "Unable to create your booking.");
       // Lead fires here, on the server-confirmed submit — not on click and
       // not after payment. The API mints the stable per-booking event ID;
@@ -210,11 +242,15 @@ export function GuestBookingForm() {
       window.location.assign(checkout.checkoutUrl);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to create your booking."); } finally { submitInFlight.current = false; setBusy(false); }
   }
+  const earliestInstant = new Date(Math.ceil((clock + 60 * 60_000) / 60_000) * 60_000);
+  const earliestStart = datetimeLocalValue(earliestInstant, form.zoneCode);
+  const invalidStart = requestType === "LATER" && Boolean(form.scheduledStartAt) && Date.parse(scheduledStartAtForRequest("LATER", form.scheduledStartAt, form.zoneCode)) < clock + 60 * 60_000;
   return <section className="bg-white"><div className="mx-auto max-w-4xl px-5 py-10 md:px-8 md:py-14"><form onSubmit={submit} onFocusCapture={() => trackBookingJourneyEvent("BookingFormStarted", bookingEventProperties())} className="rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_24px_70px_-50px_rgba(15,23,42,0.3)] sm:p-8">
-    <div className="flex rounded-2xl bg-slate-100 p-1">{(["NOW", "LATER"] as const).map((value) => <button type="button" key={value} onClick={() => { setRequestType(value); update("scheduledStartAt", minimumStart(value, form.zoneCode)); }} className={`flex-1 rounded-xl px-4 py-3 text-sm font-semibold ${requestType === value ? "bg-[#2563EB] text-white shadow-sm" : "text-slate-600"}`}>{value === "NOW" ? "Book now" : "Schedule later"}</button>)}</div>
+    <div className="flex rounded-2xl bg-slate-100 p-1">{(["NOW", "LATER"] as const).map((value) => <button type="button" key={value} onClick={() => { setRequestType(value); setScheduleStartManuallySelected(false); update("scheduledStartAt", minimumStart(value, form.zoneCode)); }} className={`flex-1 rounded-xl px-4 py-3 text-sm font-semibold ${requestType === value ? "bg-[#2563EB] text-white shadow-sm" : "text-slate-600"}`}>{value === "NOW" ? "Book now" : "Schedule later"}</button>)}</div>
     <div className="mt-7 grid gap-5 md:grid-cols-2"><Address label="Pickup address" value={form.pickupLocation} active={activeAddress === "pickup"} suggestions={suggestions} onFocus={() => setActiveAddress("pickup")} onChange={(value) => setForm((current) => ({ ...current, pickupLocation: value, pickupLat: 0, pickupLng: 0 }))} onChoose={(item) => choose("pickup", item)} /><Address label="Destination address (optional)" value={form.destinationLocation} active={activeAddress === "destination"} suggestions={suggestions} onFocus={() => setActiveAddress("destination")} onChange={(value) => setForm((current) => ({ ...current, destinationLocation: value, destinationLat: 0, destinationLng: 0 }))} onChoose={(item) => choose("destination", item)} /></div>
     <button type="button" onClick={currentLocation} className="mt-3 text-sm font-semibold text-[#2563EB]">Use my current location</button>
-    <div className="mt-5 grid gap-5 sm:grid-cols-2 md:grid-cols-3">{requestType === "LATER" ? <Field label="Start time"><input required type="datetime-local" min={minimumStart(requestType, form.zoneCode)} value={form.scheduledStartAt} onChange={(event) => update("scheduledStartAt", event.target.value)} /></Field> : <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"><div className="text-sm font-medium text-slate-700">Start time</div><div className="mt-1 text-sm text-slate-500">Starts shortly after payment</div></div>}<Field label="Duration"><select value={form.expectedDurationMinutes} onChange={(event) => update("expectedDurationMinutes", Number(event.target.value))}>{[2,3,4,5,6,8,10,12].map((hours) => <option key={hours} value={hours * 60}>{hours} hours</option>)}</select></Field><Field label="Service province"><select value={form.zoneCode} onChange={(event) => update("zoneCode", event.target.value)}>{["Ontario", "Manitoba", "Alberta", "British Columbia", "Saskatchewan"].map((province) => <option key={province}>{province}</option>)}</select></Field></div>
+    <div className="mt-5 grid gap-5 sm:grid-cols-2 md:grid-cols-3">{requestType === "LATER" ? <Field label="Start time"><input required type="datetime-local" min={earliestStart} value={form.scheduledStartAt} aria-invalid={invalidStart} aria-describedby={invalidStart ? "start-time-error" : undefined} onChange={(event) => { setScheduleStartManuallySelected(true); update("scheduledStartAt", event.target.value); }} /></Field> : <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"><div className="text-sm font-medium text-slate-700">Start time</div><div className="mt-1 text-sm text-slate-500">Starts shortly after payment</div></div>}<Field label="Duration"><select value={form.expectedDurationMinutes} onChange={(event) => update("expectedDurationMinutes", Number(event.target.value))}>{[2,3,4,5,6,8,10,12].map((hours) => <option key={hours} value={hours * 60}>{hours} hours</option>)}</select></Field><Field label="Service province"><select value={form.zoneCode} onChange={(event) => update("zoneCode", event.target.value)}>{["Ontario", "Manitoba", "Alberta", "British Columbia", "Saskatchewan"].map((province) => <option key={province}>{province}</option>)}</select></Field></div>
+    {invalidStart ? <p id="start-time-error" role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><span className="font-semibold">Please select a later start time.</span> Your trip must start at least one hour from now. The earliest available time is {new Intl.DateTimeFormat("en-CA", { timeZone: provinceTimeZones[form.zoneCode] ?? "America/Toronto", dateStyle: "medium", timeStyle: "short" }).format(earliestInstant)} ({form.zoneCode} time).</p> : null}
     <div className="mt-5 grid gap-5 md:grid-cols-2"><Field label="Your name"><input required value={form.fullName} onChange={(event) => update("fullName", event.target.value)} /></Field><Field label="Mobile number *" error={contactErrors.phone}><input required minLength={7} type="tel" autoComplete="tel" value={form.phone} onInvalid={() => setContactErrors((current) => ({ ...current, phone: form.phone.trim() ? "Enter a valid mobile number." : "Enter your mobile number." }))} onChange={(event) => { update("phone", event.target.value); setContactErrors((current) => ({ ...current, phone: undefined })); }} /></Field><Field label="Email *" error={contactErrors.email}><input required type="email" autoComplete="email" value={form.email} onInvalid={() => setContactErrors((current) => ({ ...current, email: form.email.trim() ? "Enter a valid email address." : "Enter your email address." }))} onChange={(event) => { update("email", event.target.value); setContactErrors((current) => ({ ...current, email: undefined })); }} /></Field><Field label="Vehicle details (optional)"><input value={form.vehicleDetails} placeholder="Make, model, plate" onChange={(event) => update("vehicleDetails", event.target.value)} /></Field></div>
     <Field label="Special instructions (optional)" extra="mt-5"><textarea rows={3} value={form.specialNotes} onChange={(event) => update("specialNotes", event.target.value)} /></Field>
     <div className="mt-6 rounded-2xl bg-slate-50 p-5"><div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-slate-600">Estimated fare</p>{estimate?.promotionDiscountAmount ? <><p className="mt-1 text-sm font-medium text-slate-500 line-through">{money(estimate.promotionOriginalFare ?? estimate.fareEstimate, estimate.currency)}</p><p className="mt-1 text-sm font-semibold text-emerald-700">{money(estimate.promotionDiscountAmount, estimate.currency)} first-booking discount</p></> : null}<p className="mt-1 text-2xl font-bold text-slate-950">{estimate ? money(estimate.fareEstimate, estimate.currency) : "Add trip details"}</p></div>{estimate ? <p className="text-right text-sm text-slate-500">{estimate.billableHours} billable hours<br />Taxes may apply</p> : null}</div>{estimate?.promotionEligibilityPendingEmail ? <p className="mt-3 text-sm font-medium text-emerald-700">New guest offer applied. Enter your email to confirm eligibility.</p> : null}<p className="mt-4 text-sm leading-6 text-slate-600">{requestType === "NOW" ? "Your card will be authorized now. You will only be charged after a driver accepts." : "Your card will be charged securely when you confirm this scheduled booking."}</p></div>
