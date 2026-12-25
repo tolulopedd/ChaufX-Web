@@ -1,5 +1,6 @@
 "use client";
 
+import MailWorkspace from "./mail-workspace";
 import { useMemo, useState } from "react";
 import { AdminShell, Panel } from "../../components/admin-shell";
 import {
@@ -61,6 +62,7 @@ export default function MessagesPage() {
 
   return (
     <AdminShell title="Messages">
+      <MailWorkspace>
       <Panel title="Incoming messages">
         {loading ? <p className="text-sm text-slate-500">Loading messages...</p> : null}
         {error ? <p className="text-sm text-amber-600">{error}</p> : null}
@@ -213,7 +215,6 @@ export default function MessagesPage() {
                           maxLength={2000}
                         />
                         {replyError ? <p className="text-sm text-rose-600">{replyError}</p> : null}
-                        <p className="text-xs leading-5 text-slate-500">A secure link to view this conversation and reply is sent to the recipient&apos;s email.</p>
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
@@ -300,6 +301,7 @@ export default function MessagesPage() {
           )}
         </div>
       </Panel>
+      </MailWorkspace>
     </AdminShell>
   );
 }
