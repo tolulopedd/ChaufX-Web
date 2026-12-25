@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AdminShell, Panel } from "../../components/admin-shell";
 import { adminFetch, useAdminResource } from "../../lib/api";
 import { adminFilterButtonActiveClass, adminFilterButtonClass, adminInputClass, adminPrimaryButtonClass, adminSecondaryButtonClass } from "../../components/admin-primitives";
@@ -12,6 +12,7 @@ type Customer = {
   fullName: string;
   email: string;
   phone?: string | null;
+  isGuest?: boolean;
   membershipTier: string;
   membershipStatus: string;
   customerProfile?: { id: string; vehicles: Array<{ id: string; make: string; model: string; plateNumber: string; isPrimary: boolean }> } | null;
@@ -55,11 +56,13 @@ async function searchAddresses(query: string) {
 }
 
 export default function AdminBookingPage() {
-  const { data: customers, reload: reloadCustomers } = useAdminResource<Customer[]>("/admin/assisted-bookings/customers", []);
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [results, setResults] = useState<Customer[] | null>(null);
+  const [searchError, setSearchError] = useState("");
   const { data: bookings, reload: reloadBookings } = useAdminResource<any[]>("/admin/bookings", []);
   const [showBookingForm, setShowBookingForm] = useState(false);
   const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
-  const [customerId, setCustomerId] = useState("");
+  const customerId = selectedCustomer?.id ?? "";
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerSearchFocused, setCustomerSearchFocused] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ fullName: "", email: "", phone: "", temporaryPassword: "" });
@@ -76,8 +79,21 @@ export default function AdminBookingPage() {
   const [paymentFilter, setPaymentFilter] = useState<"AWAITING" | "CONFIRMED" | "ALL">("AWAITING");
   const [message, setMessage] = useState("");
 
-  const selectedCustomer = customers.find((customer) => customer.id === customerId) ?? null;
-  const filteredCustomers = customers.filter((customer) => `${customer.fullName} ${customer.email} ${customer.phone ?? ""}`.toLowerCase().includes(customerSearch.toLowerCase()));
+  useEffect(() => {
+    const query = customerSearch.trim();
+    if (!showBookingForm || customerMode !== "existing" || !customerSearchFocused || customerId || !query) return;
+    let active = true;
+    setResults(null);
+    setSearchError("");
+    const timer = window.setTimeout(() => {
+      void adminFetch<Customer[]>("/admin/assisted-bookings/customers/search", {
+        method: "POST", body: JSON.stringify({ query })
+      }).then(items => { if (active) setResults(items); })
+        .catch(() => { if (active) setSearchError("Unable to search customers. Please try again."); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [customerId, customerSearch, customerSearchFocused, customerMode, showBookingForm]);
+
   const vehicleLabel = (vehicle: NonNullable<Customer["customerProfile"]>["vehicles"][number]) => `${vehicle.make} ${vehicle.model} · ${vehicle.plateNumber}`;
   const canEstimate = Boolean(customerId && form.pickupLocation && form.pickupLat && form.pickupLng && form.scheduledStartAt && form.vehicleDetails && form.hours >= 2);
   const canCreate = customerMode === "existing" ? canEstimate : Boolean(newCustomer.fullName && newCustomer.email && newCustomer.phone && newCustomer.temporaryPassword);
@@ -99,13 +115,15 @@ export default function AdminBookingPage() {
 
   useEffect(() => {
     if (!canEstimate || customerMode !== "existing") { setEstimate(null); return; }
+    let active = true;
+    setEstimate(null);
     const timer = window.setTimeout(() => {
       void adminFetch<any>("/admin/assisted-bookings/estimate", {
         method: "POST",
-        body: JSON.stringify({ ...form, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
-      }).then(setEstimate).catch((error) => { setEstimate(null); setMessage(error instanceof Error ? error.message : "Pricing is unavailable."); });
+        body: JSON.stringify({ ...form, vehicleId: form.vehicleId || undefined, destinationLocation: form.destinationLocation.trim() || undefined, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
+      }).then(value => { if (active) setEstimate(value); }).catch((error) => { if (!active) return; setEstimate(null); setMessage(error instanceof Error ? error.message : "Pricing is unavailable."); });
     }, 350);
-    return () => window.clearTimeout(timer);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [canEstimate, customerId, customerMode, form]);
 
   function selectAddress(address: AddressSuggestion) {
@@ -118,8 +136,7 @@ export default function AdminBookingPage() {
     setBusy(true); setMessage("");
     try {
       const customer = await adminFetch<Customer>("/admin/assisted-bookings/customers", { method: "POST", body: JSON.stringify(newCustomer) });
-      await reloadCustomers();
-      setCustomerId(customer.id); setCustomerMode("existing");
+      selectCustomer(customer); setCustomerMode("existing");
       setMessage("Customer created. Complete the booking details below.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to create customer."); }
     finally { setBusy(false); }
@@ -131,7 +148,7 @@ export default function AdminBookingPage() {
     try {
       const result = await adminFetch<any>("/admin/assisted-bookings", {
         method: "POST",
-        body: JSON.stringify({ ...form, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
+        body: JSON.stringify({ ...form, vehicleId: form.vehicleId || undefined, destinationLocation: form.destinationLocation.trim() || undefined, scheduledStartAt: toBookingUtc(form.scheduledStartAt), customerUserId: customerId, expectedDurationMinutes: form.hours * 60, pickupLat: Number(form.pickupLat), pickupLng: Number(form.pickupLng), destinationLat: form.destinationLat ? Number(form.destinationLat) : undefined, destinationLng: form.destinationLng ? Number(form.destinationLng) : undefined })
       });
       setMessage(`Booking ${result.reference} is awaiting payment.${result.emailSent ? " Payment instructions were emailed." : " Payment instructions were created; email was not sent."}`);
       setEstimate(null);
@@ -142,7 +159,7 @@ export default function AdminBookingPage() {
   }
 
   function selectCustomer(customer: Customer) {
-    setCustomerId(customer.id);
+    setSelectedCustomer(customer);
     setCustomerSearch(`${customer.fullName} · ${customer.email}`);
     setCustomerSearchFocused(false);
   }
@@ -186,7 +203,28 @@ export default function AdminBookingPage() {
     {showBookingForm ? <>
     <Panel title="New booking" aside={<div className="flex gap-2"><button type="button" onClick={() => setShowBookingForm(false)} className={adminSecondaryButtonClass}>Cancel</button></div>}>
       <div className="mb-4 flex gap-2"><button type="button" onClick={() => setCustomerMode("existing")} className={customerMode === "existing" ? adminFilterButtonActiveClass : adminFilterButtonClass}>Existing customer</button><button type="button" onClick={() => setCustomerMode("new")} className={customerMode === "new" ? adminFilterButtonActiveClass : adminFilterButtonClass}>New customer</button></div>
-      {customerMode === "new" ? <div className="grid gap-3 md:grid-cols-2">{(["fullName", "email", "phone", "temporaryPassword"] as const).map((field) => <input key={field} type={field === "temporaryPassword" ? "password" : field === "email" ? "email" : "text"} value={newCustomer[field]} onChange={(event) => setNewCustomer((current) => ({ ...current, [field]: event.target.value }))} placeholder={{ fullName: "Full name", email: "Email", phone: "Phone", temporaryPassword: "Temporary password" }[field]} className={adminInputClass} />)}<button type="button" disabled={busy || !canCreate} onClick={() => void createCustomer()} className={`${adminPrimaryButtonClass} md:col-span-2`}>{busy ? "Creating..." : "Create customer"}</button></div> : <div className="relative"><label className="mb-1 block text-sm font-medium">Search customer</label><input value={customerSearch} onFocus={() => setCustomerSearchFocused(true)} onBlur={() => window.setTimeout(() => setCustomerSearchFocused(false), 150)} onChange={(event) => { setCustomerSearch(event.target.value); setCustomerId(""); setCustomerSearchFocused(true); }} placeholder="Start typing a name, email, or phone number" className={adminInputClass}/>{customerSearchFocused && customerSearch.trim() ? <CustomerOptions items={filteredCustomers.slice(0, 8)} onSelect={selectCustomer}/> : null}</div>}
+      {customerMode === "new" ? <div className="grid gap-3 md:grid-cols-2">{(["fullName", "email", "phone", "temporaryPassword"] as const).map((field) => <input key={field} type={field === "temporaryPassword" ? "password" : field === "email" ? "email" : "text"} value={newCustomer[field]} onChange={(event) => setNewCustomer((current) => ({ ...current, [field]: event.target.value }))} placeholder={{ fullName: "Full name", email: "Email", phone: "Phone", temporaryPassword: "Temporary password" }[field]} className={adminInputClass} />)}<button type="button" disabled={busy || !canCreate} onClick={() => void createCustomer()} className={`${adminPrimaryButtonClass} md:col-span-2`}>{busy ? "Creating..." : "Create customer"}</button></div> : (
+        <div className="relative" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setCustomerSearchFocused(false);
+        }}>
+          <label htmlFor="customer-search" className="mb-1 block text-sm font-medium">Search customer</label>
+          <input id="customer-search" autoComplete="off" value={customerSearch} maxLength={254}
+            onFocus={() => setCustomerSearchFocused(true)}
+            onChange={event => {
+              if (selectedCustomer) setForm(current => ({ ...current, vehicleId: "", vehicleDetails: "" }));
+              setCustomerSearch(event.target.value);
+              setSelectedCustomer(null);
+              setResults(null);
+              setSearchError("");
+              setCustomerSearchFocused(true);
+            }}
+            placeholder="Start typing a name, email, or phone number" className={adminInputClass} />
+          {customerSearchFocused && !customerId && customerSearch.trim() ? (
+            searchError || !results ? <div role="status" className="mt-1 text-sm text-slate-600">{searchError || "Searching…"}</div>
+              : <CustomerOptions items={results} onSelect={selectCustomer} />
+          ) : null}
+        </div>
+      )}
     </Panel>
 
     {customerMode === "existing" ? <Panel title="Booking details">
@@ -217,6 +255,6 @@ function AddressOptions({ items, onSelect }: { items: AddressSuggestion[]; onSel
 }
 
 function CustomerOptions({ items, onSelect }: { items: Customer[]; onSelect: (item: Customer) => void }) {
-  if (!items.length) return <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 shadow-lg">No customers found. Try a different search or create a new customer.</div>;
-  return <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">{items.map((customer) => <button key={customer.id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(customer)} className="block w-full border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50"><span className="block text-sm font-medium text-slate-800">{customer.fullName}</span><span className="block text-xs text-slate-500">{customer.email} · {customer.membershipTier}</span></button>)}</div>;
+  if (!items.length) return <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 shadow-lg">No customers found.</div>;
+  return <div className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">{items.map((customer) => <button key={customer.id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(customer)} className="block w-full border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50"><span className="block text-sm font-medium text-slate-800">{customer.fullName}</span><span className="block text-xs text-slate-500">{customer.email} · {customer.phone} · {customer.isGuest ? "Guest" : customer.membershipTier}</span></button>)}</div>;
 }
